@@ -112,15 +112,19 @@ async function getMobileDeviceId() {
   const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
   return "M-" + hex.slice(0, 4) + "-" + hex.slice(4, 8) + "-" + hex.slice(8, 12);
 }
-
 function b64UrlToUint8(b64u) {
-  let b64 = b64u.replace(/-/g, "+").replace(/_/g, "/");
-  while (b64.length % 4) b64 += "=";
+  // 先將所有空白與原有的 '=' 清除乾淨，再轉為標準 Base64 並精準補齊 '='
+  let b64 = b64u.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+  const pad = b64.length % 4;
+  if (pad === 2) b64 += "==";
+  else if (pad === 3) b64 += "=";
+
   const bin = atob(b64);
   const arr = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
   return arr;
 }
+
 
 async function importPublicKey(pem) {
   const clean = pem.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s+/g, "");
