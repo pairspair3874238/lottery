@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>台灣彩券智能選號引擎 (手機版)</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", sans-serif; }
+  body { margin: 0; padding: 16px; background: #121212; color: #f5f5f5; }
+  .card { background: #1e1e1e; border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
+  h1 { font-size: 20px; color: #ffd700; text-align: center; margin: 4px 0; }
+  .sub { font-size: 12px; color: #4ade80; text-align: center; margin-bottom: 14px; }
+  label { display: block; font-size: 13px; color: #4db8ff; font-weight: bold; margin-bottom: 6px; }
+  select, input, textarea { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #333; background: #2a2a2a; color: #fff; font-size: 16px; margin-bottom: 12px; }
+  .radio-group { display: flex; gap: 10px; margin-bottom: 14px; }
+  .radio-btn { flex: 1; background: #2a2a2a; padding: 10px; border-radius: 10px; text-align: center; font-size: 14px; border: 1px solid #333; }
+  .radio-btn input { width: auto; margin: 0 6px 0 0; }
+  .btn-main { width: 100%; padding: 14px; border: none; border-radius: 12px; background: #ff5722; color: #fff; font-size: 17px; font-weight: bold; cursor: pointer; }
+  .btn-main:active { opacity: 0.85; }
+  .btn-sub { width: 100%; padding: 10px; border: none; border-radius: 10px; background: #333; color: #ddd; font-size: 14px; margin-top: 6px; }
+  .result-box { background: #181818; border-radius: 10px; padding: 12px; font-family: monospace; font-size: 15px; line-height: 1.8; color: #ffd700; min-height: 120px; white-space: pre-wrap; }
+  .mid-box { background: #2a2a2a; padding: 10px; border-radius: 8px; font-family: monospace; font-size: 16px; color: #4ade80; text-align: center; font-weight: bold; margin: 8px 0; user-select: all; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div id="authScreen" class="card">
+  <h1>🔒 軟體授權啟用</h1>
+  <div id="authErr" style="color:#ff6b6b; font-size:13px; text-align:center; margin:8px 0;">尚未啟用手機版授權</div>
+  <label>本機手機裝置碼（點擊複製傳給管理員）：</label>
+  <div id="deviceIdDisplay" class="mid-box" onclick="copyDeviceId()">計算中...</div>
+  <button class="btn-sub" onclick="copyDeviceId()">📋 複製手機裝置碼</button>
+  <label style="margin-top:14px;">貼上管理員提供的 RSA 啟用金鑰：</label>
+  <textarea id="licInput" rows="4" placeholder="請在此貼上完整啟用碼..."></textarea>
+  <button class="btn-main" onclick="activateApp()">立即驗證並啟用</button>
+</div>
+
+<div id="mainScreen" class="hidden">
+  <h1>台灣彩券智能選號引擎</h1>
+  <div id="welcomeMsg" class="sub"></div>
+
+  <div class="card">
+    <label>1. 選擇彩種：</label>
+    <select id="lotteryType" onchange="updateCount()">
+      <option value="今彩539">今彩539 (1~39 選 5)</option>
+      <option value="威力彩">威力彩 (1~38 選 6 + 二區)</option>
+      <option value="大樂透">大樂透 (1~49 選 6 + 特別號)</option>
+    </select>
+
+    <label>2. 直覺號碼（選填，空格或逗號分隔）：</label>
+    <input type="text" id="intuitiveInput" placeholder="例如：7 14 20">
+
+    <label>3. 直覺模式：</label>
+    <div class="radio-group">
+      <label class="radio-btn"><input type="radio" name="pickMode" value="weight" checked>加權優先</label>
+      <label class="radio-btn"><input type="radio" name="pickMode" value="must">每組必含</label>
+    </div>
+
+    <button class="btn-main" onclick="runPick()">立即運算最佳 5 組號碼</button>
+    <div id="countLabel" style="font-size:12px; color:#999; text-align:right; margin-top:8px;"></div>
+  </div>
+
+  <div class="card">
+    <label>運算推薦結果：</label>
+    <div id="resultArea" class="result-box">請點擊上方按鈕開始選號...</div>
+  </div>
+
+  <div class="card">
+    <label>新增最新開獎號碼（空格分隔，含二區/特別號）：</label>
+    <input type="text" id="newDrawInput" placeholder="輸入完整開獎號碼">
+    <button class="btn-sub" onclick="addDraw()">＋ 加入最新一期並儲存</button>
+    <button class="btn-sub" onclick="resetDraw()">↺ 重置回預設歷史資料庫</button>
+  </div>
+</div>
+<script>
+// 請將你電腦上 public_key.pem 的完整內容貼在下方反引號內
+const PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA請替換成你產生的公鑰內容...
+-----END PUBLIC KEY-----`;
+
+const SPECS = {
+  "今彩539": { max: 39, pick: 5, hasSp: false, spMax: 0 },
+  "威力彩": { max: 38, pick: 6, hasSp: true, spMax: 8 },
+  "大樂透": { max: 49, pick: 6, hasSp: true, spMax: 49 }
+};
+
+const DEFAULT_HIST = {
+  "今彩539": [[4,12,20,28,35],[7,14,21,30,39],[3,10,16,24,33],[2,8,15,27,36],[5,11,20,29,38],[1,9,14,22,30],[6,12,18,25,34],[4,10,17,28,37],[7,13,21,26,32],[3,8,19,24,35]],
+  "威力彩": [{main:[3,10,14,21,28,35],special:4},{main:[4,12,18,24,30,36],special:7},{main:[7,14,20,27,32,38],special:3},{main:[2,9,15,21,28,34],special:8},{main:[6,10,16,24,30,37],special:1}],
+  "大樂透": [{main:[4,10,14,21,28,40],special:20},{main:[3,12,20,27,35,42],special:7},{main:[7,14,21,30,36,48],special:10},{main:[4,8,16,24,32,44],special:14},{main:[10,15,20,30,35,49],special:28}]
+};
+
+let currentDeviceId = "";
+
+async function getMobileDeviceId() {
+  let seed = localStorage.getItem("tw_lotto_seed");
+  if (!seed) {
+    seed = Math.random().toString(36).substring(2, 10).toUpperCase();
+    localStorage.setItem("tw_lotto_seed", seed);
+  }
+  const raw = [navigator.platform, screen.width + "x" + screen.height, navigator.hardwareConcurrency || 4, Intl.DateTimeFormat().resolvedOptions().timeZone, seed].join("|");
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+  const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  return "M-" + hex.slice(0, 4) + "-" + hex.slice(4, 8) + "-" + hex.slice(8, 12);
+}
+
+function b64UrlToUint8(b64u) {
+  let b64 = b64u.replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
+}
+
+async function importPublicKey(pem) {
+  const clean = pem.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s+/g, "");
+  const binDer = b64UrlToUint8(clean);
+  return await crypto.subtle.importKey("spki", binDer.buffer, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+}
+
+async function verifyLicense(licStr) {
+  try {
+    const clean = licStr.replace(/\s+/g, "");
+    if (!clean.includes(".")) return { ok: false, msg: "授權碼格式不正確" };
+    const [b64Payload, b64Sig] = clean.split(".");
+    const payloadBytes = b64UrlToUint8(b64Payload);
+    const sigBytes = b64UrlToUint8(b64Sig);
+
+    const pubKey = await importPublicKey(PUBLIC_KEY_PEM);
+    const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", pubKey, sigBytes, payloadBytes);
+    if (!valid) return { ok: false, msg: "RSA 數位簽章無效或遭竄改！" };
+
+    const data = JSON.parse(new TextDecoder().decode(payloadBytes));
+    if (data.mid !== currentDeviceId) return { ok: false, msg: "此授權碼不屬於這支手機！" };
+
+    if (data.exp !== "PERMANENT") {
+      const today = new Date().toISOString().slice(0, 10);
+      if (today > data.exp) return { ok: false, msg: "授權已於 " + data.exp + " 到期" };
+    }
+    const expTxt = data.exp === "PERMANENT" ? "永久授權" : "到期日: " + data.exp;
+    return { ok: true, msg: "尾0＋3/4/7倍數版 ｜ 歡迎 " + data.user + " (" + expTxt + ")" };
+  } catch (e) {
+    return { ok: false, msg: "驗證失敗，請確認公鑰或金鑰格式" };
+  }
+}
+
+function copyDeviceId() {
+  navigator.clipboard.writeText(currentDeviceId);
+  alert("已複製手機裝置碼：" + currentDeviceId);
+}
+
+async function activateApp() {
+  const input = document.getElementById("licInput").value;
+  const res = await verifyLicense(input);
+  if (!res.ok) {
+    document.getElementById("authErr").innerText = res.msg;
+    alert("啟用失敗：" + res.msg);
+    return;
+  }
+  localStorage.setItem("tw_lotto_lic", input.replace(/\s+/g, ""));
+  showMain(res.msg);
+}
+
+function showMain(msg) {
+  document.getElementById("authScreen").classList.add("hidden");
+  document.getElementById("mainScreen").classList.remove("hidden");
+  document.getElementById("welcomeMsg").innerText = msg;
+  updateCount();
+}
+
+function getHistory() {
+  const raw = localStorage.getItem("tw_lotto_hist");
+  if (raw) { try { return JSON.parse(raw); } catch (e) {} }
+  localStorage.setItem("tw_lotto_hist", JSON.stringify(DEFAULT_HIST));
+  return JSON.parse(JSON.stringify(DEFAULT_HIST));
+}
+
+function updateCount() {
+  const t = document.getElementById("lotteryType").value;
+  const list = getHistory()[t] || [];
+  document.getElementById("countLabel").innerText = "目前「" + t + "」資料庫共 " + list.length + " 期紀錄";
+}
+
+function weightedPick(pool, weights) {
+  const total = weights.reduce((a, b) => a + b, 0);
+  let r = Math.random() * total;
+  for (let i = 0; i < pool.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return pool[i];
+  }
+  return pool[pool.length - 1];
+}
+
+function runPick() {
+  const t = document.getElementById("lotteryType").value;
+  const spec = SPECS[t];
+  const rawInt = document.getElementById("intuitiveInput").value;
+  const mode = document.querySelector('input[name="pickMode"]:checked').value;
+  const intNums = rawInt.replace(/,/g, " ").split(/\s+/).map(Number).filter(n => n >= 1 && n <= spec.max);
+
+  const hist = getHistory()[t] || [];
+  const freq = {};
+  for (let i = 1; i <= spec.max; i++) freq[i] = 0;
+  hist.forEach(rec => {
+    const nums = t === "今彩539" ? rec : rec.main;
+    nums.forEach(n => { if (freq[n] !== undefined) freq[n]++; });
+  });
+
+  const weights = {};
+  for (let n = 1; n <= spec.max; n++) {
+    let w = 10;
+    if (n % 10 === 0) w += 6;
+    if (n % 3 === 0) w += 4;
+    if (n % 4 === 0) w += 4;
+    if (n % 7 === 0) w += 5;
+    w += freq[n] * 2.5;
+    if (intNums.includes(n) && mode === "weight") w += 25;
+    weights[n] = w;
+  }
+
+  const mustList = mode === "must" ? [...new Set(intNums)].slice(0, spec.pick) : [];
+  let out = "=== " + t + " 推薦號碼組合 ===\n\n";
+
+  for (let s = 1; s <= 5; s++) {
+    let chosen = [...mustList];
+    let pool = [];
+    for (let n = 1; n <= spec.max; n++) if (!chosen.includes(n)) pool.push(n);
+
+    while (chosen.length < spec.pick && pool.length > 0) {
+      const pw = pool.map(n => weights[n]);
+      const sel = weightedPick(pool, pw);
+      chosen.push(sel);
+      pool = pool.filter(x => x !== sel);
+    }
+    chosen.sort((a, b) => a - b);
+    const mainStr = chosen.map(n => String(n).padStart(2, "0")).join("  ");
+
+    if (spec.hasSp) {
+      let spPool = [];
+      for (let n = 1; n <= spec.spMax; n++) {
+        if (t === "大樂透" && chosen.includes(n)) continue;
+        spPool.push(n);
+      }
+      const spW = spPool.map(n => 10 + (n % 10 === 0 ? 5 : 0) + (n % 3 === 0 || n % 4 === 0 || n % 7 === 0 ? 4 : 0));
+      const sp = weightedPick(spPool, spW);
+      const spName = t === "威力彩" ? "二區" : "特別號";
+      out += "第 " + s + " 組：" + mainStr + " ｜ " + spName + "：" + String(sp).padStart(2, "0") + "\n";
+    } else {
+      out += "第 " + s + " 組：" + mainStr + "\n";
+    }
+  }
+  document.getElementById("resultArea").innerText = out;
+}
+
+function addDraw() {
+  const t = document.getElementById("lotteryType").value;
+  const spec = SPECS[t];
+  const nums = document.getElementById("newDrawInput").value.replace(/,/g, " ").split(/\s+/).map(Number).filter(n => !isNaN(n) && n > 0);
+  const expLen = spec.pick + (spec.hasSp ? 1 : 0);
+  if (nums.length !== expLen) {
+    alert("格式錯誤！" + t + " 需要輸入 " + expLen + " 個號碼");
+    return;
+  }
+  const hist = getHistory();
+  if (t === "今彩539") {
+    hist[t].unshift(nums.sort((a, b) => a - b));
+  } else {
+    const sp = nums.pop();
+    hist[t].unshift({ main: nums.sort((a, b) => a - b), special: sp });
+  }
+  localStorage.setItem("tw_lotto_hist", JSON.stringify(hist));
+  document.getElementById("newDrawInput").value = "";
+  updateCount();
+  alert("已成功新增最新一期紀錄！");
+}
+
+function resetDraw() {
+  localStorage.setItem("tw_lotto_hist", JSON.stringify(DEFAULT_HIST));
+  updateCount();
+  alert("已重置回預設歷史資料庫！");
+}
+
+window.onload = async () => {
+  currentDeviceId = await getMobileDeviceId();
+  document.getElementById("deviceIdDisplay").innerText = currentDeviceId;
+  const savedLic = localStorage.getItem("tw_lotto_lic");
+  if (savedLic) {
+    const res = await verifyLicense(savedLic);
+    if (res.ok) showMain(res.msg);
+    else document.getElementById("authErr").innerText = res.msg;
+  }
+};
+</script>
+</body>
+</html>
